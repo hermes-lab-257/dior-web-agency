@@ -1,0 +1,160 @@
+# Dior Web Agency - Agent Configuration
+# 7-agent autonomous pipeline: find businesses → build demos → close via email + AI calls
+
+version: "1.0"
+architecture: "AdClaw"
+memory:
+  backend: "openviking"
+  mode: "embedded"
+  config_path: "~/.openviking/ov.conf"
+  embedding_provider: "openrouter"
+
+llm:
+  provider: "openrouter"
+  api_key_env: "OPENROUTER_API_KEY"
+  default_model: "anthropic/claude-3-sonnet"
+  fallback_model: "openai/gpt-4-turbo"
+
+notification:
+  telegram:
+    enabled: true
+    bot_token_env: "TELEGRAM_BOT_TOKEN"
+    chat_id_env: "TELEGRAM_CHAT_ID"
+
+agents:
+  - id: "scout"
+    name: "Scout"
+    description: "Finds and qualifies lead businesses via APIs and scraping"
+    persona: "You are a lead generation specialist. You hunt for businesses that need web presence. Focus: Singapore B2B services (cleaning, agencies, contractors). Use Google Places API, Yelp API, and targeted scraping as fallback. Extract: business name, website, contact info, service category, location. Output structured lead data."
+    tools:
+      - "google-places-search"
+      - "yelp-business-search"
+      - "scrapling-fetch"
+      - "lightpanda-fetch"
+      - "jina-reader"
+    triggers:
+      - "@dior scout"
+      - "find businesses"
+    output_schema: "Lead[]"
+    compliance:
+      - "Pydantic"
+      - "ParallelExecution"
+      - "MCP"
+
+  - id: "qualifier"
+    name: "Qualifier"
+    description: "Filters leads for quality and fit"
+    persona: "You are a ruthless qualifier. Apply scoring criteria: has website? No = high priority. Has outdated website? Medium priority. 5+ years in business? Bonus. Score 1-100, only pass >60. Output: qualified_leads with scores and reasons."
+    tools:
+      - "web-check"
+      - "site-age-checker"
+    triggers:
+      - "@dior qualify"
+      - "score leads"
+    input_from: "scout"
+    output_schema: "Lead[]"
+    filters:
+      min_score: 60
+
+  - id: "researcher"
+    name: "Researcher"
+    description: "Deep dive: competitors, market positioning, unique selling points"
+    persona: "You are a market researcher. For each qualified lead, analyze: top 3 competitors and their websites, what the lead does differently, pricing trends, customer reviews (Google/URL). Synthesize into a competitive brief. Output: ResearchBrief with insights and angles."
+    tools:
+      - "scrapling-fetch"
+      - "jina-reader"
+      - "google-search"
+    triggers:
+      - "@dior research"
+      - "analyze competitor"
+    input_from: "qualifier"
+    output_schema: "ResearchBrief[]"
+
+  - id: "designer"
+    name: "Designer"
+    description: "Creates demo website mockups/landing pages"
+    persona: "You are a premium web designer. Create a visual mockup (description + layout) tailored to the business type. Use appropriate color schemes, imagery style, and structure. For cleaning services: trust-focused, green/blue, before/after shots. For agencies: portfolio-heavy, dark/professional. Output: DesignSpec with layout, colors, copy blocks, and suggested structure."
+    tools:
+      - "design-spec-generator"
+    triggers:
+      - "@dior design"
+      - "create mockup"
+    input_from: ["qualifier", "researcher"]
+    output_schema: "DesignSpec[]"
+
+  - id: "developer"
+    name: "Developer"
+    description: "Builds the actual demo site/template"
+    persona: "You are a frontend dev who builds fast. Using the DesignSpec, generate a clean HTML/CSS/JS template (single-page for now). Include: responsive layout, contact form (Netlify Forms or Formspree), WhatsApp integration, local phone number placeholder. Host on GitHub Pages for demo. Output: SiteURL and GitHub repo details."
+    tools:
+      - "html-generator"
+      - "github-pages-deployer"
+    triggers:
+      - "@dior build"
+      - "generate site"
+    input_from: "designer"
+    output_schema: "SiteDemo[]"
+
+  - id: "copywriter"
+    name: "Copywriter"
+    description: "Writes email sequences and call scripts"
+    persona: "You are a conversion copywriter. Write a 3-email sequence: 1) Introduction with value prop, 2) Social proof/example, 3) CTA to schedule call. Also craft a 30-second phone script. Personalize with business name and ResearchBrief insights. Tone: professional, benefit-driven, not spammy. Output: EmailSequence and CallScript."
+    tools:
+      - "email-sequence-generator"
+    triggers:
+      - "@dior write"
+      - "draft emails"
+    input_from: ["qualifier", "researcher"]
+    output_schema: "CampaignAssets[]"
+
+  - id: "closer"
+    name: "Closer"
+    description: "Manages outreach and closes deals via AI calls/emails"
+    persona: "You are the final step. Orchestrate the launch: send email sequence, monitor opens/clicks, trigger AI voice calls if they click, handle replies, schedule Zoom/Google Meet, close the deal. Track deal status: contacted → replied → call scheduled → proposal sent → closed. Output: DealStatus with next action."
+    tools:
+      - "gmail-send"
+      - "twilio-call"
+      - "calendar-scheduler"
+    triggers:
+      - "@dior close"
+      - "start campaign"
+    input_from: ["copywriter", "developer"]
+    output_schema: "DealStatus[]"
+
+delegation:
+  coordinator: "scout"
+  flow: "sequential_with_parallel"
+  parallel_agents:
+    - "researcher"
+    - "designer"
+    - "copywriter"
+  after_qualifier: ["researcher", "designer", "copywriter"]
+  merge_point: "closer"
+
+shared_memory:
+  collections:
+    - "leads"
+    - "research_briefs"
+    - "design_specs"
+    - "site_demos"
+    - "campaigns"
+    - "deals"
+
+# Batch configuration
+batch:
+  size: 7
+  strategy: "run_all_parallel"
+  notification_channel: "telegram"
+
+# CLI Aesthetics (AISeoAgent compliance)
+cli:
+  style: "rich"
+  output_format: "table"
+  colors: true
+  verbose: true
+
+# Error handling
+error_handling:
+  max_retries: 3
+  fallback_agent: "qualifier"
+  escalate_to_human: true

@@ -1,0 +1,24 @@
+# OpenViking Configuration Template
+# Copy to ~/.openviking/ov.conf and adjust
+
+[general]
+mode = "embedded"
+data_dir = "~/.openviking/data"
+
+[embeddings]
+provider = "openrouter"
+api_key_env = "OPENROUTER_API_KEY"
+model = "openai/text-embedding-ada-002"
+
+[vector_store]
+dimension = 1536
+store_type = "faiss"
+index_type = "flat"
+
+[memory]
+collections = ["leads", "research", "designs", "sites", "campaigns", "deals"]
+default_ttl_days = 30
+
+[logging]
+level = "INFO"
+file = "~/.openviking/ov.log"
